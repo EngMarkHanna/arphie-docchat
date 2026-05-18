@@ -1,0 +1,15 @@
+Weekly sync — 2025-12-01
+
+Attendees: Priya, Marcus, Lin, Devon
+
+- Priya: backend auth wiring is done. JWT with 1h expiry, refresh tokens 30d.
+- Marcus: frontend login flow blocked on copy from design. Expects unblock by Wed.
+- Lin: ingest pipeline benchmarked at 4200 docs/min on the staging cluster.
+  Bottleneck is the embedding API, not pgvector inserts.
+- Devon: oncall report — two pages last week, both from the rate limiter
+  misconfiguration. Fix shipped 2025-11-28.
+
+Action items:
+- Priya to draft the architecture review doc by 2025-12-08.
+- Marcus to ping design lead today.
+- Lin to test batched embedding requests next sprint.

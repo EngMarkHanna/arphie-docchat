@@ -1,0 +1,44 @@
+.env
+.env.*
+!.env.example
+
+# local tooling / editor state
+.claude/
+.streamlit/
+.vscode/
+.idea/
+
+# dependencies
+node_modules/
+.venv/
+venv/
+
+# python caches / test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage/
+htmlcov/
+
+# generated indexes / local uploaded data
+.chroma/
+chroma/
+*.faiss
+*.pkl
+uploads/
+local_docs/
+tmp/
+temp/
+
+# build artifacts
+dist/
+build/
+.cache/
+
+# OS / misc
+.DS_Store
+Thumbs.db
+*.log
