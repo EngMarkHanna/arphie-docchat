@@ -36,7 +36,9 @@ from .reranker import CrossEncoderReranker, Reranker
 from .state import GraphState
 from .trace import RetrievalTrace
 
-ANSWER_NODE = "answer"
+# Node name must not collide with any GraphState field, so we can't just call
+# this "answer" — that's a state key.
+ANSWER_NODE = "compose_answer"
 
 
 def _default_chat_llm(settings: Settings) -> ChatOpenAI:
