@@ -1,114 +1,81 @@
-"""Load mixed-format documents, chunk, embed, build FAISS index."""
+"""Build and extend a FAISS index from a batch of (filename, bytes) inputs.
+
+This module orchestrates: loaders → chunker → embeddings → FAISS. It does not
+parse files itself (see ``loaders.py``) and does not split text itself (see
+``chunking.py``). The single responsibility here is glue.
+"""
 from __future__ import annotations
 
-import io
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Iterable
 
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from pypdf import PdfReader
 
-SUPPORTED_EXTS = {".md", ".markdown", ".txt", ".pdf"}
-
-CHUNK_SIZE = 700
-CHUNK_OVERLAP = 100
-EMBED_MODEL = "text-embedding-3-small"
+from .chunking import chunk_documents
+from .config import Settings
+from .loaders import LoaderRegistry, default_registry
+from .models import IngestResult
 
 
-@dataclass
-class IngestResult:
-    vectorstore: FAISS
-    files_indexed: list[str]
-    files_skipped: list[tuple[str, str]]
-    chunk_count: int
+def _embeddings(settings: Settings) -> OpenAIEmbeddings:
+    return OpenAIEmbeddings(model=settings.embed_model)
 
 
-def _read_pdf(data: bytes, name: str) -> list[Document]:
+def build_index(
+    files: Iterable[tuple[str, bytes]],
+    settings: Settings | None = None,
+    registry: LoaderRegistry | None = None,
+) -> IngestResult:
+    """Index a fresh batch of files and return the resulting vectorstore.
+
+    Files that fail to load (unreadable PDF, empty text, scanned PDF, etc.)
+    are recorded in ``files_skipped`` with a human-readable reason rather
+    than aborting the whole batch.
+    """
+    settings = settings or Settings()
+    registry = registry or default_registry()
+
     docs: list[Document] = []
-    try:
-        reader = PdfReader(io.BytesIO(data))
-    except Exception as e:
-        raise ValueError(f"unreadable pdf: {e}") from e
-    for i, page in enumerate(reader.pages, start=1):
-        try:
-            text = page.extract_text() or ""
-        except Exception:
-            text = ""
-        if text.strip():
-            docs.append(Document(page_content=text, metadata={"source": name, "page": i}))
-    if not docs:
-        raise ValueError("pdf has no extractable text (scanned?)")
-    return docs
-
-
-def _read_text(data: bytes, name: str) -> list[Document]:
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
-    if not text.strip():
-        raise ValueError("empty file")
-    return [Document(page_content=text, metadata={"source": name})]
-
-
-def load_one(name: str, data: bytes) -> list[Document]:
-    ext = Path(name).suffix.lower()
-    if ext == ".pdf":
-        return _read_pdf(data, name)
-    if ext in {".md", ".markdown", ".txt"}:
-        return _read_text(data, name)
-    raise ValueError(f"unsupported extension: {ext}")
-
-
-def _splitter() -> RecursiveCharacterTextSplitter:
-    return RecursiveCharacterTextSplitter(
-        chunk_size=CHUNK_SIZE,
-        chunk_overlap=CHUNK_OVERLAP,
-        separators=["\n\n", "\n", ". ", " ", ""],
-    )
-
-
-def _chunk_documents(docs: list[Document], start_chunk_id: int) -> list[Document]:
-    chunks = _splitter().split_documents(docs)
-    for offset, c in enumerate(chunks):
-        c.metadata["chunk_id"] = start_chunk_id + offset
-    return chunks
-
-
-def build_index(files: Iterable[tuple[str, bytes]]) -> IngestResult:
-    """files: iterable of (filename, bytes). Returns IngestResult."""
-    all_docs: list[Document] = []
     indexed: list[str] = []
     skipped: list[tuple[str, str]] = []
 
     for name, data in files:
         try:
-            docs = load_one(name, data)
-            all_docs.extend(docs)
+            docs.extend(registry.load(name, data))
             indexed.append(name)
         except Exception as e:
             skipped.append((name, str(e)))
 
-    if not all_docs:
+    if not docs:
         raise RuntimeError("no documents could be loaded")
 
-    chunks = _chunk_documents(all_docs, start_chunk_id=0)
-    embeddings = OpenAIEmbeddings(model=EMBED_MODEL)
-    vs = FAISS.from_documents(chunks, embeddings)
-    return IngestResult(vectorstore=vs, files_indexed=indexed, files_skipped=skipped, chunk_count=len(chunks))
+    chunks = chunk_documents(docs, settings, start_chunk_id=0)
+    vs = FAISS.from_documents(chunks, _embeddings(settings))
+
+    return IngestResult(
+        vectorstore=vs,
+        files_indexed=indexed,
+        files_skipped=skipped,
+        chunk_count=len(chunks),
+    )
 
 
-def extend_index(existing: IngestResult, files: Iterable[tuple[str, bytes]]) -> IngestResult:
-    """Add only previously-unseen files to an existing FAISS index, in place.
+def extend_index(
+    existing: IngestResult,
+    files: Iterable[tuple[str, bytes]],
+    settings: Settings | None = None,
+    registry: LoaderRegistry | None = None,
+) -> IngestResult:
+    """Add previously-unseen files to ``existing`` in place.
 
-    "Unseen" is matched on filename. Re-uploading the same filename with edited
-    content will be reported as already-indexed and skipped — a known limitation.
-    Returns the same IngestResult instance with updated counts/lists.
+    "Unseen" is matched on filename only. Re-uploading a filename whose
+    contents have changed is flagged as already-indexed and skipped — this
+    is a known limitation, called out in the README.
     """
+    settings = settings or Settings()
+    registry = registry or default_registry()
+
     already = set(existing.files_indexed)
     new_docs: list[Document] = []
     newly_indexed: list[str] = []
@@ -119,18 +86,16 @@ def extend_index(existing: IngestResult, files: Iterable[tuple[str, bytes]]) -> 
             skipped.append((name, "already indexed"))
             continue
         try:
-            docs = load_one(name, data)
-            new_docs.extend(docs)
+            new_docs.extend(registry.load(name, data))
             newly_indexed.append(name)
         except Exception as e:
             skipped.append((name, str(e)))
 
     if not new_docs:
-        # nothing to add; still update the skipped list so the UI can report it
         existing.files_skipped = skipped
         return existing
 
-    chunks = _chunk_documents(new_docs, start_chunk_id=existing.chunk_count)
+    chunks = chunk_documents(new_docs, settings, start_chunk_id=existing.chunk_count)
     existing.vectorstore.add_documents(chunks)
     existing.files_indexed = existing.files_indexed + newly_indexed
     existing.files_skipped = skipped

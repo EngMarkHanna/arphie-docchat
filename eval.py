@@ -24,16 +24,14 @@ import os
 import re
 import sys
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from rag.agent import build_agent
-from rag.ingest import build_index
-from rag.retriever import RetrievalTrace
+from rag import RetrievalTrace, build_agent, build_index
 
 load_dotenv(override=True)
 

@@ -179,23 +179,78 @@ for each one separately, then synthesize.
 ## Project Layout
 
 ```text
-app.py              Streamlit UI
-eval.py             LLM-judged smoke eval
-rag/
-  ingest.py         loaders, chunking, OpenAI embeddings, FAISS index
-  retriever.py      FAISS search, cross-encoder rerank, retrieval trace
-  agent.py          LangGraph graph, rewrites, answering, memory
-sample_docs/        tiny Markdown/text sample docs
-test_folder/        eval corpus used by eval.py
-requirements.txt
+app.py                    thin Streamlit entry point (assembles UI)
+eval.py                   LLM-judged smoke eval
+
+rag/                      retrieval + agent (dependency-injected, no globals)
+  config.py               Settings dataclass (single source of truth for knobs)
+  prompts.py              all LLM prompt templates
+  models.py               RetrievedChunk, IngestResult
+  loaders.py              Loader protocol, PdfLoader, TextLoader, registry
+  chunking.py             text splitter + chunk-id assignment
+  ingest.py               build_index / extend_index orchestration
+  reranker.py             Reranker protocol, CrossEncoderReranker
+  source_cap.py           per-source diversity cap
+  retriever.py            search() — FAISS + rerank + cap
+  trace.py                RetrievalTrace (typed, snapshot-able)
+  parsing.py              tolerant JSON parser for rewrite output
+  formatting.py           render chunks for the answer prompt
+  state.py                LangGraph TypedDict state schema
+  deps.py                 AgentDeps (DI container for nodes)
+  nodes/
+    contextualize.py      resolve follow-ups against chat history
+    retrieve.py           first-pass retrieve + should_rewrite edge
+    rewrite.py            fan out into N variant queries
+    merge.py              dedup + cap across merged pools
+    answer.py             compose final answer from passages
+  graph.py                build_agent — wires nodes, no logic
+
+ui/                       Streamlit components
+  state.py                session_state init
+  sidebar.py              file uploader + indexing controls
+  streaming.py            sync token streaming via stream_mode="messages"
+  trace.py                green/red retrieval-trace renderer
+  chat.py                 chat history + message handler
+
+tests/                    pytest unit tests
+  test_source_cap.py      per-source cap + relax pass
+  test_parsing.py         JSON tolerance for malformed model output
+  test_chunking.py        chunk-id assignment + offsets
+  test_loaders.py         text/PDF loader contract + registry dispatch
+  test_should_rewrite.py  conditional-edge threshold logic
+  test_trace.py           trace add/set_final/snapshot semantics
+  test_formatting.py      passage rendering for the answer prompt
+
+sample_docs/              tiny Markdown/text sample docs
+test_folder/              eval corpus used by eval.py
+requirements.txt          runtime deps
+requirements-dev.txt      runtime deps + pytest
+pyproject.toml            pytest config
 .env.example
-.gitignore
 PROCESS.md
 ```
 
 ## Config Knobs
 
-- [rag/ingest.py](rag/ingest.py): `CHUNK_SIZE`, `CHUNK_OVERLAP`, `EMBED_MODEL`
-- [rag/retriever.py](rag/retriever.py): `FETCH_K`, `RETURN_K`, `RERANK_MODEL`
-- [rag/agent.py](rag/agent.py): `CHAT_MODEL`, `WEAK_SCORE`, `FINAL_K`,
-  `NUM_REWRITES`, `HISTORY_TURNS`
+All tunable parameters live on a single `Settings` dataclass in
+[rag/config.py](rag/config.py). Pass a custom instance to `build_index` or
+`build_agent` to override any of them; pass nothing to use the defaults.
+
+- Ingest: `chunk_size`, `chunk_overlap`, `embed_model`
+- Retrieval: `rerank_model`, `fetch_k`, `return_k`, `min_per_source_cap`
+- Agent: `chat_model`, `max_tokens`, `weak_score`, `final_k`, `num_rewrites`,
+  `history_turns`
+
+A few are also overridable through environment variables:
+`DOCCHAT_CHAT_MODEL`, `DOCCHAT_EMBED_MODEL`, `DOCCHAT_WEAK_SCORE`.
+
+## Tests
+
+```powershell
+pip install -r requirements-dev.txt
+pytest
+```
+
+The test suite is unit-level only — it covers pure logic (per-source cap,
+JSON parsing, chunking, conditional-edge routing, trace semantics, passage
+formatting, loader dispatch). End-to-end behavior is covered by `eval.py`.
