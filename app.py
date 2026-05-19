@@ -5,6 +5,13 @@ lives in ``rag/``. This file's only job is to wire the page together.
 """
 from __future__ import annotations
 
+import os
+
+# Allow duplicate OpenMP runtimes on Windows. FAISS (Intel MKL) and torch
+# (LLVM) ship different OMP DLLs; loading both into one process raises
+# OMP error #15. Setting this BEFORE any heavy imports is the de facto fix.
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
 import streamlit as st
 from dotenv import load_dotenv
 

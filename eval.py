@@ -19,8 +19,14 @@ Run:
 """
 from __future__ import annotations
 
-import json
 import os
+
+# Allow duplicate OpenMP runtimes on Windows. FAISS (Intel MKL) and torch
+# (LLVM) ship different OMP DLLs; loading both into one process raises
+# OMP error #15. Setting this BEFORE any heavy imports is the de facto fix.
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+import json
 import re
 import sys
 import uuid
